@@ -131,6 +131,7 @@ main{flex:1;min-height:0;position:relative}
 .ptbox p{margin:0 0 6px}
 .ptbox .ph{color:var(--mut)}
 .ptbox .int{opacity:.65}
+.br.out{background:#fff;border:2px solid var(--o)}
 .br{background:var(--o);color:#000;border-radius:10px;padding:0 9px;font-family:'Archivo Black','Arial Black',sans-serif;font-weight:400;white-space:nowrap}
 .ptres{flex:none;max-height:42%;overflow:auto;background:#000;color:#fff;border-radius:16px;padding:10px 14px}
 .prc{display:flex;align-items:center;gap:14px}
@@ -291,62 +292,87 @@ const seq=w[4].toLowerCase().split(/[^a-z]+/).filter(t=>t&&!STOP.has(t)).map(ste
 const set=new Set(seq),bg=new Set();for(let i=0;i<seq.length-1;i++)bg.add(seq[i]+' '+seq[i+1]);
 set.forEach(t=>df[t]=(df[t]||0)+1);return{forms,set,bg,sum:0}});
 for(const t in df)IDF[t]=Math.log(1+W.length/df[t]);PX.forEach(d=>{d.set.forEach(t=>d.sum+=IDF[t])})}
-function windows(texts){const out=[],seen=new Set();for(const tx of texts){const r=tx.toLowerCase().split(/[^a-z']+/).map(t=>t.replace(/'/g,'')).filter(Boolean).slice(-24);
-for(let i=0;i<r.length;i++){let j=r[i];for(let k=0;k<3&&i+k<r.length;k++){if(k)j+=r[i+k];const n=norm(j);if(n.length>=3&&!seen.has(n)){seen.add(n);out.push({n,p:phon(n)})}}}}return out}
-function match(text,alts){if(!PX)buildPX();
-const raw=text.toLowerCase().split(/[^a-z']+/).map(t=>t.replace(/'/g,'')).filter(Boolean).slice(-24);if(!raw.length)return[];
-const long=raw.length>=3,q=raw.filter(t=>!STOP.has(t)).map(stem).filter(Boolean),qk=[...new Set(q)].filter(t=>IDF[t]);
+const ptok=t=>t.toLowerCase().split(/[^a-z']+/).map(x=>x.replace(/'/g,'')).filter(Boolean);
+const ctext=raw=>raw.filter(t=>!STOP.has(t)).slice(-10).join(' ');
+function match(text,alts,ext){if(!PX)buildPX();ext=ext||{};
+const raw=ptok(text).slice(-24);if(!raw.length)return[];
+const n=raw.length,q=raw.filter(t=>!STOP.has(t)).map(stem).filter(Boolean),qk=[...new Set(q)].filter(t=>IDF[t]);
+for(let i=0;i<raw.length-1;i++){const c=stem(raw[i]+raw[i+1]);if(IDF[c]&&!q.includes(c))q.push(c)}
+const qk2=[...new Set(q)].filter(t=>IDF[t]);qk.length=0;qk.push(...qk2);
 const qi=qk.reduce((a,t)=>a+IDF[t],0),qb=[];for(let i=0;i<q.length-1;i++)qb.push(q[i]+' '+q[i+1]);
-const wins=windows([text].concat(long?[]:(alts||[]).filter(a=>a.split(/\s+/).length<=2)));
+/* a word's own name only counts when it is the WHOLE utterance (one word, or a word said in pieces) */
+const wins=[];if(n<=3)for(const tx of [text].concat(alts||[])){const r=ptok(tx);if(r.length&&r.length<=3){const j=norm(r.join(''));if(j.length>=3&&!wins.some(x=>x.n==j))wins.push({n:j,p:phon(j)})}}
+const slR=new Map(),mlR=new Map();(ext.sl||[]).forEach((w,i)=>{if(!slR.has(w))slR.set(w,i)});(ext.ml||[]).forEach((w,i)=>{if(!mlR.has(w))mlR.set(w,i)});
 const res=[];
-PX.forEach((d,g)=>{let ws=0;for(const f of d.forms)for(const x of wins){let s=.5*sim(x.n,f.n)+.5*sim(x.p,f.p);if(x.n.length>=5&&f.n.length>x.n.length)s=Math.max(s,.85*sim(x.n,f.n.slice(0,x.n.length)));if(s>ws)ws=s}
-let ms=0;if(qi){let mi=0;qk.forEach(t=>{if(d.set.has(t))mi+=IDF[t]});if(mi){const cov=mi/qi,prec=mi/(d.sum||1);let bh=0;qb.forEach(b=>{if(d.bg.has(b))bh++});ms=Math.min(1,cov*(.4+.6*Math.sqrt(prec))+.2*cov*(bh/Math.max(1,qb.length)));if(qk.length==1)ms*=.6}}
-const sw=long?(ws>=.9?ws:0):ws,sm=ms*1.2,score=Math.max(sw,sm),kind=sw>=sm?'w':'m';
-if(score>=.3)res.push({g,score,kind,ok:kind=='w'?score>=.66:score>=.38})});
+PX.forEach((d,g)=>{let ws=0,b=0;for(const f of d.forms){for(const x of wins){let s=.5*sim(x.n,f.n)+.5*sim(x.p,f.p);if(x.n.length>=5&&f.n.length>x.n.length)s=Math.max(s,.85*sim(x.n,f.n.slice(0,x.n.length)));if(s>ws)ws=s}
+if(n==1&&slR.has(f.n))ws=Math.max(ws,.95-.012*slR.get(f.n));
+if(n>=2&&mlR.has(f.n))b=Math.max(b,.75-.012*mlR.get(f.n))}
+let ms=0;if(qi){let mi=0;qk.forEach(t=>{if(d.set.has(t))mi+=IDF[t]});if(mi){const cov=mi/qi,prec=mi/(d.sum||1);let bh=0;qb.forEach(x=>{if(d.bg.has(x))bh++});ms=Math.min(1,cov*(.4+.6*Math.sqrt(prec))+.2*cov*(bh/Math.max(1,qb.length)));if(qk.length==1)ms*=.6}}
+const sw=n==1?ws:(ws>=.85?ws:0),sm=Math.min(1.3,ms*1.2+b*.7),score=Math.max(sw,sm),kind=sw>=sm?'w':'m';
+if(score>=.3)res.push({g,score,kind,ok:kind=='w'?score>=.66:score>=(qk.length<2?.5:.38)})});
 return res.sort((a,b)=>b.score-a.score).slice(0,5)}
 const esc=t=>t.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let P={on:false,run:false,rec:null,done:[],cur:[],hold:[],pick:null,mc:new Map(),stream:null,ctx:null,raf:0,lock:null,fails:0,t0:0};
-const mm=(t,a)=>{const k=t+'|'+(a||[]).join('|');if(!P.mc.has(k)){if(P.mc.size>300)P.mc.clear();P.mc.set(k,match(t,a))}return P.mc.get(k)};
-function showPT(){const segs=(P.cur.filter(x=>x.t.trim()).length?P.cur.filter(x=>x.t.trim()):P.hold).slice(-1);const ty=$('#pti').value.trim();if(ty)segs.push({t:ty,alts:[]});
-const list=segs.filter(x=>x.t.trim()),box=$('#ptb'),card=$('#ptr');
-if(!list.length){box.innerHTML='<p class="ph">Tap the microphone, then say a word or its meaning. The best match from the word list appears in [brackets] as you speak.</p>';card.style.display='none';return}
-const last=list[list.length-1],lm=mm(last.t,last.alts);if(P.pick&&P.pick.t!=last.t)P.pick=null;
-const chosen=P.pick?lm.find(x=>x.g==P.pick.g)||{g:P.pick.g,ok:true}:(lm[0]&&lm[0].ok?lm[0]:null);
-box.innerHTML=list.map((x,i)=>{const isL=i==list.length-1,m=isL?chosen:(mm(x.t,x.alts)[0]&&mm(x.t,x.alts)[0].ok?mm(x.t,x.alts)[0]:null);
-return '<p class="'+(x.f===false?'int':'')+'">'+esc(x.t)+(m?' <b class="br">['+esc(first(W[m.g][1]))+']</b>':'')+'</p>'}).join('');
-box.scrollTop=box.scrollHeight;
-const top=chosen||lm[0];
-if(!top){card.style.display='none';return}
-const w=W[top.g];card.style.display='';
-card.innerHTML='<div class="prc"><div class="pic" aria-hidden="true">'+(pic(w)||'📘')+'</div><div class="prt"><div class="w">'+esc(first(w[1]))+'</div><div class="i">'+(chosen?'':'<span class="tag">Closest guess</span>')+esc(w[3]||'')+' · '+esc(ipa(w[2]||''))+'</div><div class="m">'+esc(sc(w[4]))+'</div></div><div class="acts"><button class="go g" id="pts1">🔊 Hear</button><button class="go" id="pto">Open in Learn</button></div></div>'
-+(lm.length>1?'<div class="alts" aria-label="Other possible matches">'+lm.filter(x=>x.g!=top.g).slice(0,4).map(x=>'<button data-g="'+x.g+'">'+esc(first(W[x.g][1]))+'</button>').join('')+'</div>':'');
-$('#pts1').onclick=()=>say(first(w[1]));
-$('#pto').onclick=()=>{S.day=Math.floor(top.g/250)+1;S.idx[S.day-1]=top.g%250;save();chipsAll();tab('learn')};
-card.querySelectorAll('.alts button').forEach(b=>b.onclick=()=>{P.pick={t:last.t,g:+b.dataset.g};showPT()})}
+let P={noHold:false,lastRes:0,loud:0,sess:0,stick:null,dmT:0,on:false,run:false,rec:null,done:[],cur:[],hold:[],pick:null,mc:new Map(),stream:null,ctx:null,raf:0,lock:null,fails:0,t0:0};
+const NET=new Map(),DEF=new Map();
+function dm(kind,q){const key=kind+':'+q;if(NET.has(key))return;NET.set(key,null);
+fetch('https://api.datamuse.com/words?'+kind+'='+encodeURIComponent(q)+'&max=40').then(r=>r.json()).then(a=>{NET.set(key,a.map(x=>x.word.toLowerCase()));showPT()}).catch(()=>NET.set(key,[]))}
+function defOf(w){if(DEF.has(w))return DEF.get(w);DEF.set(w,null);
+fetch('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(w)).then(r=>r.json()).then(a=>{const m=a[0]&&a[0].meanings&&a[0].meanings[0];DEF.set(w,m?{pos:m.partOfSpeech,d:m.definitions[0].definition}:{pos:'',d:''});showPT()}).catch(()=>DEF.set(w,{pos:'',d:''}));return null}
+function qkeys(seg){const raw=ptok(seg.t);if(!raw.length)return[];
+if(raw.length==1)return[seg.t.trim().toLowerCase()].concat((seg.alts||[]).map(a=>a.trim().toLowerCase())).filter(Boolean).slice(0,3).map(w=>['sl',w]);
+const c=ctext(raw);return c?[['ml',c]]:[]}
+function want(seg){clearTimeout(P.dmT);const k=qkeys(seg);P.dmT=setTimeout(()=>k.forEach(([a,b])=>dm(a,b)),ptok(seg.t).length==1?120:260)}
+function getExt(seg){const e={sl:[],ml:[]};qkeys(seg).forEach(([k,q])=>{(NET.get(k+':'+q)||[]).forEach(w=>e[k].push(norm(w)))});return e}
+function outside(seg){const raw=ptok(seg.t);if(!raw.length)return null;if(raw.length==1)return /^[a-z]{3,}$/.test(raw[0])?raw[0]:null;
+const ml=NET.get('ml:'+ctext(raw));if(!ml)return null;const bad=new Set(raw);return ml.find(w=>/^[a-z]{3,}$/.test(w)&&!bad.has(w)&&!STOP.has(w))||null}
+const mm=(t,a,e)=>{const k=t+'|'+(a||[]).join('|')+'|'+e.sl.slice(0,6).join()+'|'+e.ml.slice(0,6).join();if(!P.mc.has(k)){if(P.mc.size>300)P.mc.clear();P.mc.set(k,match(t,a,e))}return P.mc.get(k)};
+function showPT(){const cs=P.cur.filter(x=>x.t.trim());let seg=cs.length?cs[cs.length-1]:(P.hold[0]||null),uid=P.sess+':'+cs.length;const ty=$('#pti').value.trim();if(ty){seg={t:ty,alts:[]};uid='t'}
+const box=$('#ptb'),card=$('#ptr');
+if(!seg){box.innerHTML='<p class="ph">Tap the microphone, then say a word or its meaning. The best match appears in [brackets] as you speak; your word bank comes first.</p>';card.style.display='none';return}
+want(seg);const lm=mm(seg.t,seg.alts,getExt(seg));if(P.pick&&P.pick.t!=seg.t)P.pick=null;
+let top=null;
+if(P.pick)top={g:P.pick.g};
+else{const okm=lm.filter(x=>x.ok);if(okm.length){let b=okm[0];if(P.stick&&P.stick.uid==uid){const pv=okm.find(x=>x.g==P.stick.g);if(pv&&pv.score+.1>b.score)b=pv}top={g:b.g};P.stick={uid,g:b.g}}else{const o=outside(seg);if(o)top={out:o}}}
+box.innerHTML='<p class="'+(seg.f===false?'int':'')+'">'+esc(seg.t)+(top?' <b class="br'+(top.out?' out':'')+'">['+esc(top.out||first(W[top.g][1]))+']</b>':'')+'</p>';
+let g=top&&top.g!=null?top.g:(!top&&lm[0]?lm[0].g:null);
+const alts=lm.filter(x=>x.g!=g).slice(0,4);
+let html='';
+if(top&&top.out){const d=defOf(top.out),ex=top.out;
+html='<div class="prc"><div class="pic" aria-hidden="true">🔎</div><div class="prt"><div class="w">'+esc(ex)+'</div><div class="i"><span class="tag">Not in your word bank</span>'+(d&&d.pos?esc(d.pos):'')+'</div><div class="m">'+(d?esc(d.d||''):'Looking up the meaning…')+'</div></div><div class="acts"><button class="go g" id="pts1">🔊 Hear</button></div></div>'}
+else if(g!=null){const w=W[g];
+html='<div class="prc"><div class="pic" aria-hidden="true">'+(pic(w)||'📘')+'</div><div class="prt"><div class="w">'+esc(first(w[1]))+'</div><div class="i">'+(top?'':'<span class="tag">Closest guess</span>')+esc(w[3]||'')+' · '+esc(ipa(w[2]||''))+'</div><div class="m">'+esc(sc(w[4]))+'</div></div><div class="acts"><button class="go g" id="pts1">🔊 Hear</button><button class="go" id="pto">Open in Learn</button></div></div>'}
+if(!html){card.style.display='none';box.scrollTop=box.scrollHeight;return}
+card.style.display='';
+card.innerHTML=html+(alts.length?'<div class="alts" aria-label="Other possible matches">'+alts.map(x=>'<button data-g="'+x.g+'">'+esc(first(W[x.g][1]))+'</button>').join('')+'</div>':'');
+$('#pts1').onclick=()=>say(top&&top.out?top.out:first(W[g][1]));
+if($('#pto'))$('#pto').onclick=()=>{S.day=Math.floor(g/250)+1;S.idx[S.day-1]=g%250;save();chipsAll();tab('learn')};
+card.querySelectorAll('.alts button').forEach(b=>b.onclick=()=>{P.pick={t:seg.t,g:+b.dataset.g};showPT()})}
 const pstat=t=>{$('#pts').textContent=t||''};
 async function startMic(){if(!SR){pstat('Voice dictation works in Chrome, Edge or Safari. You can type in the box instead.');return}
 try{speechSynthesis.cancel()}catch(e){}
-/* ask for the microphone once and keep it open until the mic button is tapped again */
-try{P.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}
+/* keep ONE microphone permission open for the whole session so the browser stops asking */
+try{P.stream=await navigator.mediaDevices.getUserMedia({audio:P.noHold?true:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
 catch(e){P.on=false;setMic();pstat('Microphone blocked. Allow microphone access for this page, then tap again.');return}
-/* permission is granted; release this connection so the speech recognizer has the mic to itself */
-P.stream.getTracks().forEach(t=>t.stop());P.stream=null;
-P.on=true;setMic();pstat('Listening… tap the microphone again to stop.');
+if(P.noHold){P.stream.getTracks().forEach(t=>t.stop());P.stream=null}
+P.on=true;P.lastRes=Date.now();P.loud=0;setMic();pstat('Listening… tap the microphone again to stop.');
+if(P.stream){try{const AC=window.AudioContext||window.webkitAudioContext;P.ctx=new AC();const an=P.ctx.createAnalyser();an.fftSize=512;P.ctx.createMediaStreamSource(P.stream).connect(an);const buf=new Uint8Array(an.fftSize),lv=$('#lvl');lv.parentElement.classList.add('on');let t0=performance.now();
+const tick=()=>{if(!P.on||!P.ctx)return;const now=performance.now(),dt=now-t0;t0=now;an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));lv.style.width=Math.min(100,m/128*260)+'%';
+/* safety net: clearly hearing a voice but no words for a while means this browser cannot share the mic, so let go of it */
+if(m>22)P.loud+=dt;else P.loud=Math.max(0,P.loud-dt/2);
+if(P.loud>3000&&Date.now()-P.lastRes>5000){P.noHold=true;releaseHold();pstat('Listening… (this browser asks for the microphone itself)');try{P.rec&&P.rec.abort()}catch(e){}return}
+P.raf=requestAnimationFrame(tick)};tick()}catch(e){}}
 try{if(navigator.wakeLock)P.lock=await navigator.wakeLock.request('screen')}catch(e){}
 listen()}
-function listen(){if(!P.on||P.run)return;const r=new SR();r.lang='en-GB';r.continuous=true;r.interimResults=true;r.maxAlternatives=3;P.rec=r;
-r.onstart=()=>{P.run=true;P.t0=Date.now()};
-r.onresult=e=>{P.fails=0;pstat('Listening… tap the microphone again to stop.');P.cur=Array.from(e.results).map(x=>({t:x[0].transcript,f:x.isFinal,alts:Array.from(x).slice(1).map(a=>a.transcript)}));showPT()};
+function releaseHold(){try{P.stream&&P.stream.getTracks().forEach(t=>t.stop())}catch(e){}P.stream=null;try{P.ctx&&P.ctx.close()}catch(e){}P.ctx=null;cancelAnimationFrame(P.raf);const l=$('#lvl');l.parentElement.classList.remove('on');l.style.width='0'}
+function listen(){if(!P.on||P.run)return;const r=new SR();r.lang='en-NG';r.continuous=true;r.interimResults=true;r.maxAlternatives=3;P.rec=r;
+r.onstart=()=>{P.run=true;P.t0=Date.now();P.lastRes=Date.now()};
+r.onresult=e=>{P.fails=0;P.lastRes=Date.now();P.loud=0;pstat('Listening… tap the microphone again to stop.');P.cur=Array.from(e.results).map(x=>({t:x[0].transcript,f:x.isFinal,alts:Array.from(x).slice(1).map(a=>a.transcript)}));showPT()};
 r.onerror=e=>{if(e.error=='not-allowed'||e.error=='service-not-allowed'){stopMic();pstat('Microphone blocked. Allow microphone access for this page, then tap again.')}else if(e.error=='audio-capture'){stopMic();pstat('No microphone found.')}else if(e.error=='network')pstat('Dictation needs an internet connection. Retrying…');else if(e.error!='no-speech'&&e.error!='aborted')pstat('Dictation problem: '+e.error)};
-r.onend=()=>{P.run=false;const k=P.cur.filter(x=>x.t.trim());if(k.length)P.hold=k.slice(-1);P.cur=[];
+r.onend=()=>{P.run=false;P.sess++;const k=P.cur.filter(x=>x.t.trim());if(k.length)P.hold=k.slice(-1);P.cur=[];
 if(P.on){P.fails=(Date.now()-P.t0<2000)?P.fails+1:0;setTimeout(listen,P.fails>3?1500:120)}}
 try{r.start()}catch(e){P.run=false;if(P.on)setTimeout(listen,500)}}
-function stopMic(){P.on=false;try{P.rec&&P.rec.stop()}catch(e){}
-try{P.stream&&P.stream.getTracks().forEach(t=>t.stop())}catch(e){}P.stream=null;
-try{P.ctx&&P.ctx.close()}catch(e){}P.ctx=null;cancelAnimationFrame(P.raf);
-try{P.lock&&P.lock.release()}catch(e){}P.lock=null;$('#lvl').parentElement.classList.remove('on');$('#lvl').style.width='0';
-setMic();pstat('')}
+function stopMic(){P.on=false;try{P.rec&&P.rec.stop()}catch(e){}releaseHold();try{P.lock&&P.lock.release()}catch(e){}P.lock=null;setMic();pstat('')}
 document.addEventListener('visibilitychange',async()=>{if(P.on&&document.visibilityState=='visible'){try{if(navigator.wakeLock&&!P.lock)P.lock=await navigator.wakeLock.request('screen')}catch(e){}listen()}});
 function setMic(){const b=$('#ptm');b.setAttribute('aria-pressed',P.on);b.setAttribute('aria-label',P.on?'Stop dictation':'Start dictation');b.textContent=P.on?'⏹':'🎤'}
 $('#ptm').onclick=()=>P.on?stopMic():startMic();
